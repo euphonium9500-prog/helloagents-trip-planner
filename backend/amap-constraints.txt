@@ -1,0 +1,4 @@
+# amap-mcp-server 0.1.11 pins MCP 1.8.1, which uses Pydantic internals removed later.
+amap-mcp-server==0.1.11
+mcp==1.8.1
+pydantic==2.11.9

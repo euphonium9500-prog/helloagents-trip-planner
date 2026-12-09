@@ -3,18 +3,25 @@
     <!-- 页面头部 -->
     <div class="page-header">
       <a-button class="back-button" size="large" @click="goBack">
-        ← 返回首页
+        {{ tripId ? '← 返回历史行程' : '← 返回首页' }}
       </a-button>
-      <a-space size="middle">
-        <a-button v-if="!editMode" @click="toggleEditMode" type="default">
+      <a-space v-if="tripPlan" size="middle" wrap>
+        <a-button v-if="isPending" type="primary" :loading="saving" @click="retrySave">重试保存</a-button>
+        <a-popconfirm v-if="isPending" title="确定放弃这份待保存行程？" ok-text="放弃" cancel-text="取消" @confirm="discardPending">
+          <a-button :disabled="saving">放弃保存</a-button>
+        </a-popconfirm>
+        <a-button v-if="!editMode && !isPending" @click="toggleEditMode" type="default" :disabled="deleting">
           ✏️ 编辑行程
         </a-button>
-        <a-button v-else @click="saveChanges" type="primary">
+        <a-button v-if="editMode" @click="saveChanges" type="primary" :loading="saving">
           💾 保存修改
         </a-button>
-        <a-button v-if="editMode" @click="cancelEdit" type="default">
+        <a-button v-if="editMode" @click="cancelEdit" type="default" :disabled="saving">
           ❌ 取消编辑
         </a-button>
+        <a-popconfirm v-if="tripId && !editMode" title="确定删除这份行程？" ok-text="删除" cancel-text="取消" @confirm="removeTrip">
+          <a-button danger :loading="deleting">删除行程</a-button>
+        </a-popconfirm>
 
         <!-- 导出按钮 -->
         <a-dropdown v-if="!editMode">
@@ -35,7 +42,8 @@
       </a-space>
     </div>
 
-    <div v-if="tripPlan" class="content-wrapper">
+    <a-alert v-if="isPending && tripPlan" type="warning" show-icon :message="saveError || '这份行程尚未保存，可以查看、导出或重试保存。'" />
+    <div v-if="tripPlan" class="content-wrapper" :inert="saving && editMode">
       <!-- 侧边导航 -->
       <div class="side-nav">
         <a-affix :offset-top="80">
@@ -111,7 +119,22 @@
           <!-- 右侧:地图 -->
           <div class="right-map">
             <a-card id="map" title="📍 景点地图" :bordered="false" class="map-card">
-              <div id="amap-container" style="width: 100%; height: 100%"></div>
+              <template #extra>
+                <a-space>
+                  <span>真实路线</span>
+                  <a-switch v-model:checked="routesEnabled" checked-children="开" un-checked-children="关" />
+                </a-space>
+              </template>
+              <div class="route-controls">
+                <a-select v-model:value="routeMode" :disabled="!routesEnabled" style="width: 100%" aria-label="路线交通方式">
+                  <a-select-option value="auto">按行程交通方式（混合按驾车）</a-select-option>
+                  <a-select-option value="driving">驾车路线</a-select-option>
+                  <a-select-option value="walking">步行路线</a-select-option>
+                  <a-select-option value="transit">公交 / 地铁路线</a-select-option>
+                </a-select>
+                <div class="route-status" role="status" aria-live="polite">{{ routeStatus }}</div>
+              </div>
+              <div id="amap-container" class="route-map"></div>
             </a-card>
           </div>
         </div>
@@ -288,14 +311,16 @@
       </div>
     </div>
 
-    <a-empty v-else description="没有找到旅行计划数据">
+    <a-spin v-else-if="loading" tip="正在加载行程…" style="display: block; margin: 32px auto" />
+    <a-empty v-else>
       <template #image>
         <div style="font-size: 80px;">🗺️</div>
       </template>
       <template #description>
-        <span style="color: #999;">暂无旅行计划数据,请先创建行程</span>
+        <span>{{ loadError || '暂无旅行计划，请先创建行程' }}</span>
       </template>
-      <a-button type="primary" @click="goBack">返回首页创建行程</a-button>
+      <a-button v-if="tripId && loadError" @click="loadPlan">重试加载</a-button>
+      <a-button type="primary" @click="goBack">{{ tripId ? '返回历史行程' : '返回首页' }}</a-button>
     </a-empty>
 
     <!-- 回到顶部按钮 -->
@@ -308,35 +333,98 @@
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted, nextTick } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
 import { DownOutlined } from '@ant-design/icons-vue'
 import AMapLoader from '@amap/amap-jsapi-loader'
 import html2canvas from 'html2canvas'
 import jsPDF from 'jspdf'
 import type { TripPlan } from '@/types'
+import { createRouteRenderer, type RouteMode, type RouteProgress } from '@/services/mapRoutes'
+import { fetchRoadRoute } from '@/services/api'
+import { apiError, clearPendingTrip, deleteTrip, getPendingTrip, getTrip, savePendingTrip, updateTrip } from '@/services/session'
 
 const router = useRouter()
+const route = useRoute()
+const tripId = typeof route.params.id === 'string' ? route.params.id : ''
+const isPending = route.name === 'PendingResult'
+const loading = ref(Boolean(tripId))
+const saving = ref(false)
+const deleting = ref(false)
+const loadError = ref('')
+const saveError = ref('')
+const controller = new AbortController()
 const tripPlan = ref<TripPlan | null>(null)
 const editMode = ref(false)
 const originalPlan = ref<TripPlan | null>(null)
 const activeSection = ref('overview')
 const activeDays = ref<number[]>([0]) // 默认展开第一天
 let map: any = null
+let routeRenderer: ReturnType<typeof createRouteRenderer> | null = null
+let disposed = false
+const routesEnabled = ref(false)
+const routeMode = ref<RouteMode>('auto')
+const routeStatus = ref('开启后按每天的景点顺序查询高德实际路线')
 
-onMounted(async () => {
-  const data = sessionStorage.getItem('tripPlan')
-  if (data) {
-    tripPlan.value = JSON.parse(data)
-    // 等待DOM渲染完成后初始化地图
-    await nextTick()
-    initMap()
+const updateRoutes = () => {
+  routeRenderer?.clear()
+  if (!routesEnabled.value) {
+    routeStatus.value = '路线已关闭，仅显示景点位置'
+    return
   }
+  if (!routeRenderer || !tripPlan.value) {
+    routeStatus.value = '等待地图加载后查询路线'
+    return
+  }
+  void routeRenderer.render(tripPlan.value, routeMode.value, (state: RouteProgress) => {
+    if (!state.total) {
+      routeStatus.value = '每天至少需要两个景点才能规划路线'
+    } else if (state.completed < state.total) {
+      routeStatus.value = `正在查询路线 ${state.completed}/${state.total}…`
+    } else {
+      const summary = `已规划 ${state.total - state.failed}/${state.total} 段，约 ${(state.distance / 1000).toFixed(1)} 公里 / ${Math.ceil(state.duration / 60)} 分钟`
+      routeStatus.value = state.failed
+        ? `${summary}；${state.failed} 段查询失败，请检查交通方式、高德服务权限或网络`
+        : `${summary}（仅交通，不含游览时间）`
+    }
+  })
+}
+
+watch([routesEnabled, routeMode], updateRoutes)
+watch(tripPlan, updateRoutes)
+onBeforeUnmount(() => {
+  disposed = true
+  controller.abort()
+  routeRenderer?.clear()
+  map?.destroy()
 })
 
+async function loadPlan() {
+  loadError.value = ''
+  loading.value = true
+  try {
+    let plan: TripPlan | null
+    if (tripId) plan = (await getTrip(tripId, controller.signal)).plan
+    else if (isPending) plan = getPendingTrip()?.plan ?? null
+    else plan = JSON.parse(sessionStorage.getItem('tripPlan') ?? 'null')
+    if (disposed) return
+    tripPlan.value = plan
+    if (plan) {
+      await nextTick()
+      if (!disposed) void initMap()
+    }
+  } catch (error) {
+    if (!disposed) loadError.value = apiError(error, '行程加载失败，请重试')
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(loadPlan)
+
 const goBack = () => {
-  router.push('/')
+  void router.push({ name: tripId ? 'History' : 'Home' })
 }
 
 // 滚动到指定区域
@@ -357,21 +445,65 @@ const toggleEditMode = () => {
 }
 
 // 保存修改
-const saveChanges = () => {
-  editMode.value = false
-  // 更新sessionStorage
-  if (tripPlan.value) {
-    sessionStorage.setItem('tripPlan', JSON.stringify(tripPlan.value))
+const saveChanges = async () => {
+  if (!tripPlan.value || saving.value) return
+  saving.value = true
+  try {
+    if (tripId) {
+      const record = await updateTrip(tripId, tripPlan.value)
+      if (disposed) return
+      tripPlan.value = record.plan
+    } else {
+      sessionStorage.setItem('tripPlan', JSON.stringify(tripPlan.value))
+    }
+    editMode.value = false
+    originalPlan.value = null
+    message.success('修改已保存')
+    await nextTick()
+    if (!disposed) void initMap()
+  } catch (error) {
+    if (!disposed) message.error(apiError(error, '保存失败，编辑内容已保留，请重试'))
+  } finally {
+    saving.value = false
   }
-  message.success('修改已保存')
+}
 
-  // 重新初始化地图以反映更改
-  if (map) {
-    map.destroy()
+async function retrySave() {
+  const pending = getPendingTrip()
+  if (!pending || saving.value) return
+  saving.value = true
+  saveError.value = ''
+  try {
+    const record = await savePendingTrip(pending)
+    if (disposed) return
+    message.success('行程已保存')
+    await router.replace({ name: 'SavedResult', params: { id: record.id } })
+  } catch (error) {
+    if (!disposed) saveError.value = apiError(error, '保存失败，请稍后重试')
+  } finally {
+    saving.value = false
   }
-  nextTick(() => {
-    initMap()
-  })
+}
+
+function discardPending() {
+  if (saving.value) return
+  clearPendingTrip()
+  void router.replace({ name: 'Home' })
+}
+
+async function removeTrip() {
+  if (deleting.value) return
+  deleting.value = true
+  try {
+    await deleteTrip(tripId)
+    if (disposed) return
+    message.success('行程已删除')
+    await router.replace({ name: 'History' })
+  } catch (error) {
+    if (!disposed) message.error(apiError(error, '删除失败，请重试'))
+  } finally {
+    deleting.value = false
+  }
 }
 
 // 取消编辑
@@ -426,7 +558,8 @@ const getMealLabel = (type: string): string => {
 // 获取景点图片: 直接指向后端代理接口,由后端转发Unsplash图片字节流,
 // 避免浏览器直连images.unsplash.com被网络环境拦截导致图片不显示
 const getAttractionImage = (name: string): string => {
-  return `http://localhost:8000/api/poi/photo?name=${encodeURIComponent(name)}`
+  const baseUrl = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/$/, '')
+  return `${baseUrl}/api/poi/photo?name=${encodeURIComponent(name)}`
 }
 
 // 图片加载失败时的处理
@@ -735,11 +868,16 @@ const exportAsPDF = async () => {
 // 初始化地图
 const initMap = async () => {
   try {
+    routeRenderer?.clear()
+    routeRenderer = null
+    map?.destroy()
+    map = null
     const AMap = await AMapLoader.load({
       key: import.meta.env.VITE_AMAP_WEB_JS_KEY,  // 高德地图Web端(JS API) Key
       version: '2.0',
-      plugins: ['AMap.Marker', 'AMap.Polyline', 'AMap.InfoWindow']
+      plugins: ['AMap.Marker', 'AMap.InfoWindow', 'AMap.Polyline']
     })
+    if (disposed) return
 
     // 创建地图实例
     map = new AMap.Map('amap-container', {
@@ -748,8 +886,10 @@ const initMap = async () => {
       viewMode: '3D'
     })
 
+    routeRenderer = createRouteRenderer(AMap, map, fetchRoadRoute)
     // 添加景点标记
     addAttractionMarkers(AMap)
+    updateRoutes()
 
     message.success('地图加载成功')
   } catch (error) {
@@ -819,47 +959,27 @@ const addAttractionMarkers = (AMap: any) => {
     map.setFitView(markers)
   }
 
-  // 绘制路线
-  drawRoutes(AMap, allAttractions)
-}
-
-// 绘制路线
-const drawRoutes = (AMap: any, attractions: any[]) => {
-  if (attractions.length < 2) return
-
-  // 按天分组绘制路线
-  const dayGroups: any = {}
-  attractions.forEach(attr => {
-    if (!dayGroups[attr.dayIndex]) {
-      dayGroups[attr.dayIndex] = []
-    }
-    dayGroups[attr.dayIndex].push(attr)
-  })
-
-  // 为每天的景点绘制路线
-  Object.values(dayGroups).forEach((dayAttractions: any) => {
-    if (dayAttractions.length < 2) return
-
-    const path = dayAttractions.map((attr: any) => [
-      attr.location.longitude,
-      attr.location.latitude
-    ])
-
-    const polyline = new AMap.Polyline({
-      path: path,
-      strokeColor: '#1E5EFF',
-      strokeWeight: 4,
-      strokeOpacity: 0.8,
-      strokeStyle: 'solid',
-      showDir: true // 显示方向箭头
-    })
-
-    map.add(polyline)
-  })
 }
 </script>
 
 <style scoped>
+.route-controls {
+  padding: 12px;
+  flex-shrink: 0;
+}
+
+.route-map {
+  width: 100%;
+  flex: 1;
+  min-height: 320px;
+}
+
+.route-status {
+  margin-top: 6px;
+  color: #666;
+  font-size: 12px;
+}
+
 .result-container {
   min-height: 100vh;
   background: #f5f6f7;
@@ -1187,6 +1307,8 @@ const drawRoutes = (AMap: any, attractions: any[]) => {
 .map-card :deep(.ant-card-body) {
   height: calc(100% - 57px);
   padding: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 /* 每日行程卡片 */

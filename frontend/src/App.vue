@@ -8,14 +8,18 @@
           <span class="logo-text">HelloAgents<em>旅行</em></span>
         </div>
         <nav class="header-nav">
-          <span class="nav-item active">行程规划</span>
-          <span class="nav-item">多智能体驱动</span>
+          <router-link class="nav-item" to="/">行程规划</router-link>
+          <template v-if="account">
+            <router-link class="nav-item" :to="{ name: 'History' }">历史行程</router-link>
+            <a-button type="link" size="small" @click="logout">退出（{{ account.username }}）</a-button>
+          </template>
+          <router-link v-else class="nav-item" :to="{ name: 'Login' }">登录 / 注册</router-link>
         </nav>
       </div>
     </header>
 
     <main class="site-main">
-      <router-view />
+      <router-view :key="$route.path" />
     </main>
 
     <footer class="site-footer">
@@ -25,6 +29,26 @@
 </template>
 
 <script setup lang="ts">
+import { watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { account, signOut } from '@/services/session'
+
+const route = useRoute()
+const router = useRouter()
+let loggingOut = false
+
+async function logout() {
+  loggingOut = true
+  signOut()
+  await router.replace({ name: 'Login' })
+  loggingOut = false
+}
+
+watch(account, (user) => {
+  if (!user && !loggingOut && route.meta.requiresAuth) {
+    void router.replace({ name: 'Login', query: { next: route.fullPath } })
+  }
+})
 </script>
 
 <style>
@@ -105,7 +129,8 @@ body {
 
 .header-nav {
   display: flex;
-  gap: 28px;
+  align-items: center;
+  gap: clamp(8px, 3vw, 28px);
 }
 
 .nav-item {
@@ -119,7 +144,7 @@ body {
   color: var(--ctrip-blue);
 }
 
-.nav-item.active {
+.nav-item.router-link-exact-active {
   color: var(--ctrip-blue);
   font-weight: 600;
 }

@@ -1,0 +1,13 @@
+*
+!requirements.txt
+!docker-constraints.txt
+!amap-constraints.txt
+!app/
+!app/**
+!migrations/
+!migrations/**
+!alembic.ini
+!docker-entrypoint.py
+!docker-uvx.sh
+**/__pycache__
+**/*.pyc

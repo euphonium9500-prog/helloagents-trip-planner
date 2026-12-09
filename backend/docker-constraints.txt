@@ -1,0 +1,6 @@
+# HelloAgents 0.2.9 uses the FastMCP 2 / MCP 1 client API.
+# Keep container builds on the versions used by this project's working environment.
+hello-agents==0.2.9
+fastmcp==2.14.7
+mcp==1.30.0
+httpx==0.28.1

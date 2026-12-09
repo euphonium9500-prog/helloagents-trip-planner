@@ -1,6 +1,6 @@
 """数据模型定义"""
 
-from typing import List, Optional, Union
+from typing import List, Literal, Optional, Union
 from pydantic import BaseModel, Field, field_validator
 from datetime import date
 
@@ -155,6 +155,17 @@ class TripPlanResponse(BaseModel):
     success: bool = Field(..., description="是否成功")
     message: str = Field(default="", description="消息")
     data: Optional[TripPlan] = Field(default=None, description="旅行计划数据")
+
+
+class TripPlanningProgress(BaseModel):
+    """实际执行阶段的进度；百分比表示阶段完成度，而非剩余时间。"""
+    stage: Literal[
+        "initializing", "attractions", "weather", "hotels",
+        "itinerary", "validating", "fallback", "completed", "error"
+    ]
+    percent: int = Field(ge=0, le=100)
+    message: str
+    status: Literal["running", "warning", "completed", "error"] = "running"
 
 
 class POIInfo(BaseModel):

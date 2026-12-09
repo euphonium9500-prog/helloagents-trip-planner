@@ -4,12 +4,14 @@
 .env.*.local
 
 # Python
+.venv/
 __pycache__/
 *.py[cod]
 *.egg-info/
 .pytest_cache/
 
 # Node / 前端
+/nodejs/
 node_modules/
 dist/
 dist-ssr/
@@ -21,5 +23,7 @@ dist-ssr/
 
 # 日志与系统文件
 *.log
+trip-planner.sql
+trip-planner-images.tar
 .DS_Store
 Thumbs.db

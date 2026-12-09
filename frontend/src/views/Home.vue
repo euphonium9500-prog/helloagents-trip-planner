@@ -13,8 +13,14 @@
 
     <!-- 表单卡:上浮与头图衔接,携程搜索卡式样 -->
     <div class="form-card">
+      <a-alert v-if="hasPendingTrip" type="warning" show-icon message="有一份行程等待保存">
+        <template #action>
+          <router-link :to="{ name: 'PendingResult' }">查看并重试</router-link>
+        </template>
+      </a-alert>
       <a-form
         :model="formData"
+        :disabled="loading"
         layout="vertical"
         @finish="handleSubmit"
       >
@@ -173,21 +179,37 @@
           </a-button>
         </a-form-item>
 
-        <!-- 加载进度条 -->
-        <a-form-item v-if="loading">
-          <div class="loading-container">
+        <!-- 后端实际进度，失败时保留现场供用户查看并重试 -->
+        <a-form-item v-if="progressVisible">
+          <div class="loading-container" :aria-busy="loading">
+            <div class="progress-heading">
+              <strong>旅行规划进度</strong>
+              <span>已用时 {{ elapsedText }}</span>
+            </div>
             <a-progress
               :percent="loadingProgress"
-              status="active"
-              :stroke-color="{
-                '0%': '#3D7EFF',
-                '100%': '#1E5EFF',
-              }"
+              :status="progressError ? 'exception' : loadingProgress === 100 ? 'success' : 'active'"
+              :stroke-color="progressError ? '#ff4d4f' : '#1E5EFF'"
               :stroke-width="10"
             />
-            <p class="loading-status">
+            <p class="loading-status" role="status" aria-live="polite">
               {{ loadingStatus }}
             </p>
+            <p class="progress-hint">进度按实际完成阶段更新；模型生成和工具查询可能耗时较长。</p>
+            <ol class="planning-steps" aria-label="规划阶段">
+              <li v-for="(step, index) in planningSteps" :key="step.key" :class="stepState(index)">
+                <span class="step-indicator">{{ stepState(index) === 'finished' ? '✓' : index + 1 }}</span>
+                <span>{{ step.label }}</span>
+                <small>{{ stepLabel(index) }}</small>
+              </li>
+            </ol>
+            <a-alert v-if="progressWarning" type="warning" :message="progressWarning" show-icon class="progress-alert" />
+            <a-alert v-if="progressError" type="error" :message="progressError" show-icon class="progress-alert" />
+            <ul class="progress-log" aria-label="最近规划动态">
+              <li v-for="entry in progressLog" :key="entry.id">
+                <time>{{ entry.time }}</time><span>{{ entry.message }}</span>
+              </li>
+            </ul>
           </div>
         </a-form-item>
       </a-form>
@@ -196,17 +218,70 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, watch } from 'vue'
+import { computed, onUnmounted, ref, reactive, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { generateTripPlan } from '@/services/api'
-import type { TripFormData } from '@/types'
+import { generateTripPlanStream } from '@/services/api'
+import { account, getPendingTrip, savePendingTrip, sessionToken, stageTrip } from '@/services/session'
+import type { TripFormData, TripPlanningProgress } from '@/types'
 import type { Dayjs } from 'dayjs'
 
 const router = useRouter()
+const hasPendingTrip = computed(() => Boolean(getPendingTrip()))
 const loading = ref(false)
 const loadingProgress = ref(0)
 const loadingStatus = ref('')
+const progressVisible = ref(false)
+const progressError = ref('')
+const progressWarning = ref('')
+const currentStep = ref(0)
+const elapsedSeconds = ref(0)
+const elapsedText = computed(() => `${Math.floor(elapsedSeconds.value / 60)}分${elapsedSeconds.value % 60}秒`)
+const progressLog = ref<{ id: number; time: string; message: string }[]>([])
+const planningSteps = [
+  { key: 'initializing', label: '初始化服务' },
+  { key: 'attractions', label: '搜索景点' },
+  { key: 'weather', label: '查询天气' },
+  { key: 'hotels', label: '推荐酒店' },
+  { key: 'itinerary', label: '编排行程' },
+  { key: 'validating', label: '校验结果' }
+]
+let requestController: AbortController | undefined
+let elapsedTimer: ReturnType<typeof setInterval> | undefined
+let logId = 0
+
+const stepState = (index: number) => {
+  if (index < currentStep.value || (loadingProgress.value === 100 && !progressWarning.value)) return 'finished'
+  if (index === currentStep.value) return progressError.value || progressWarning.value ? 'interrupted' : 'current'
+  return 'pending'
+}
+const stepLabel = (index: number) => {
+  const state = stepState(index)
+  if (state === 'finished') return '已完成'
+  if (state === 'interrupted') return progressError.value ? '未完成' : '转备用方案'
+  return state === 'current' ? '进行中' : '等待中'
+}
+const appendLog = (text: string) => {
+  progressLog.value = [...progressLog.value, {
+    id: ++logId,
+    time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+    message: text
+  }].slice(-8)
+}
+const updateProgress = (progress: TripPlanningProgress) => {
+  loadingProgress.value = progress.percent
+  loadingStatus.value = progress.message
+  const index = planningSteps.findIndex(step => step.key === progress.stage)
+  if (index >= 0) currentStep.value = index
+  if (progress.status === 'warning') progressWarning.value = progress.message
+  if (progress.status === 'error') progressError.value = progress.message
+  appendLog(progress.message)
+}
+
+onUnmounted(() => {
+  requestController?.abort()
+  clearInterval(elapsedTimer)
+})
 
 type TripFormState = Omit<TripFormData, 'start_date' | 'end_date'> & {
   start_date: Dayjs | null
@@ -241,34 +316,37 @@ watch([() => formData.start_date, () => formData.end_date], ([start, end]) => {
 })
 
 const handleSubmit = async () => {
+  if (loading.value) return
+  const token = sessionToken()
+  if (!account.value || !token) {
+    message.info('登录后即可规划并自动保存行程')
+    await router.push({ name: 'Login' })
+    return
+  }
+  if (hasPendingTrip.value) {
+    await router.push({ name: 'PendingResult' })
+    return
+  }
   if (!formData.start_date || !formData.end_date) {
     message.error('请选择日期')
     return
   }
 
   loading.value = true
+  progressVisible.value = true
+  progressError.value = ''
+  progressWarning.value = ''
+  currentStep.value = 0
+  progressLog.value = []
+  elapsedSeconds.value = 0
   loadingProgress.value = 0
-  loadingStatus.value = '正在初始化...'
-
-  // 模拟进度更新
-  const progressInterval = setInterval(() => {
-    if (loadingProgress.value < 90) {
-      loadingProgress.value += 10
-
-      // 更新状态文本
-      if (loadingProgress.value <= 30) {
-        loadingStatus.value = '🔍 正在搜索景点...'
-      } else if (loadingProgress.value <= 50) {
-        loadingStatus.value = '🌤️ 正在查询天气...'
-      } else if (loadingProgress.value <= 70) {
-        loadingStatus.value = '🏨 正在推荐酒店...'
-      } else {
-        loadingStatus.value = '📋 正在生成行程计划...'
-      }
-    } else if (loadingProgress.value === 90) {
-      loadingStatus.value = '⏳ 行程生成通常需要3-5分钟,请耐心等待...'
-    }
-  }, 500)
+  loadingStatus.value = '正在连接旅行规划服务...'
+  const startedAt = Date.now()
+  elapsedTimer = setInterval(() => {
+    elapsedSeconds.value = Math.floor((Date.now() - startedAt) / 1000)
+  }, 1000)
+  const controller = new AbortController()
+  requestController = controller
 
   try {
     const requestData: TripFormData = {
@@ -282,34 +360,45 @@ const handleSubmit = async () => {
       free_text_input: formData.free_text_input
     }
 
-    const response = await generateTripPlan(requestData)
-
-    clearInterval(progressInterval)
-    loadingProgress.value = 100
-    loadingStatus.value = '✅ 完成!'
+    const response = await generateTripPlanStream(requestData, updateProgress, controller.signal)
+    if (controller.signal.aborted || token !== sessionToken()) return
 
     if (response.success && response.data) {
-      // 保存到sessionStorage
-      sessionStorage.setItem('tripPlan', JSON.stringify(response.data))
-
-      message.success('旅行计划生成成功!')
-
-      // 短暂延迟后跳转
-      setTimeout(() => {
-        router.push('/result')
-      }, 500)
+      const plan = response.data
+      if (typeof plan.city !== 'string' || !plan.city.trim() ||
+          typeof plan.start_date !== 'string' || typeof plan.end_date !== 'string' ||
+          !Array.isArray(plan.days) || !plan.days.length) {
+        throw new Error('未收到有效的旅行计划，请重新生成')
+      }
+      const pending = stageTrip(plan)
+      if (progressWarning.value) message.warning(response.message, 8)
+      loadingStatus.value = '正在保存行程...'
+      let record
+      try {
+        record = await savePendingTrip(pending)
+      } catch {
+        if (!controller.signal.aborted) {
+          await router.push({ name: 'PendingResult' })
+        }
+        return
+      }
+      if (!controller.signal.aborted && token === sessionToken()) {
+        message.success('行程已自动保存')
+        await router.push({ name: 'SavedResult', params: { id: record.id } })
+      }
     } else {
-      message.error(response.message || '生成失败')
+      throw new Error(response.message || '生成失败')
     }
-  } catch (error: any) {
-    clearInterval(progressInterval)
-    message.error(error.message || '生成旅行计划失败,请稍后重试')
+  } catch (error: unknown) {
+    if (controller.signal.aborted) return
+    progressError.value = error instanceof Error ? error.message : '生成旅行计划失败，请稍后重试'
+    loadingStatus.value = progressError.value
+    if (progressLog.value[progressLog.value.length - 1]?.message !== progressError.value) appendLog(progressError.value)
+    message.error(progressError.value)
   } finally {
-    setTimeout(() => {
-      loading.value = false
-      loadingProgress.value = 0
-      loadingStatus.value = ''
-    }, 1000)
+    clearInterval(elapsedTimer)
+    loading.value = false
+    requestController = undefined
   }
 }
 </script>
@@ -584,6 +673,68 @@ const handleSubmit = async () => {
   font-weight: 600;
 }
 
+.progress-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  color: #334155;
+}
+
+.progress-hint {
+  color: #64748b;
+  font-size: 13px;
+  margin: 8px 0 20px;
+}
+
+.planning-steps {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  list-style: none;
+  padding: 0;
+  gap: 12px;
+}
+
+.planning-steps li {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: #64748b;
+}
+
+.step-indicator {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid #cbd5e1;
+  border-radius: 50%;
+  background: white;
+}
+
+.current { color: #1e5eff !important; font-weight: 600; }
+.current .step-indicator { background: #1e5eff; color: white; border-color: #1e5eff; }
+.finished .step-indicator { color: #16803c; border-color: #16803c; background: #f0fdf4; }
+.interrupted .step-indicator { color: #ad6800; border-color: #d48806; background: #fffbe6; }
+.progress-alert { margin-top: 16px; text-align: left; }
+
+.progress-log {
+  list-style: none;
+  text-align: left;
+  margin: 20px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid #dbe6ff;
+  max-height: 180px;
+  overflow-y: auto;
+  font-size: 13px;
+  color: #475569;
+}
+
+.progress-log li { display: flex; gap: 12px; padding: 4px 0; }
+.progress-log time { flex-shrink: 0; color: #64748b; font-variant-numeric: tabular-nums; }
+
 /* 动画 */
 @keyframes fadeInDown {
   from {
@@ -608,6 +759,8 @@ const handleSubmit = async () => {
 }
 
 @media (max-width: 768px) {
+  .planning-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 8px; }
+  .loading-container { padding: 16px; }
   .hero {
     padding: 56px 16px 90px;
   }

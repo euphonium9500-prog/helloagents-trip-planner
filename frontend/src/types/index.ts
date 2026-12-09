@@ -93,3 +93,14 @@ export interface TripPlanResponse {
   data?: TripPlan
 }
 
+export type PlanningStage =
+  | 'initializing' | 'attractions' | 'weather' | 'hotels'
+  | 'itinerary' | 'validating' | 'fallback' | 'completed' | 'error'
+
+export interface TripPlanningProgress {
+  stage: PlanningStage
+  percent: number
+  message: string
+  status: 'running' | 'warning' | 'completed' | 'error'
+}
+

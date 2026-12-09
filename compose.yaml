@@ -1,0 +1,78 @@
+name: helloagents-trip-planner
+
+services:
+  mysql:
+    image: ${DOCKER_LIBRARY:-m.daocloud.io/docker.io/library}/mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: trip_planner
+      MYSQL_USER: trip_planner
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请设置 MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请设置 MYSQL_ROOT_PASSWORD}
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_bin"]
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$MYSQL_PASSWORD\" mysql -h 127.0.0.1 -u trip_planner -D trip_planner -e 'SELECT 1' >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+
+  backend:
+    image: helloagents-trip-planner-backend:local
+    build:
+      context: ./backend
+      args:
+        DOCKER_LIBRARY: ${DOCKER_LIBRARY:-m.daocloud.io/docker.io/library}
+        PYPI_INDEX_URL: ${PYPI_INDEX_URL:-https://mirrors.huaweicloud.com/repository/pypi/simple}
+        PYPI_FALLBACK_INDEX_URL: ${PYPI_FALLBACK_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
+    restart: unless-stopped
+    environment:
+      DB_HOST: mysql
+      DB_PASSWORD: ${MYSQL_PASSWORD:?请设置 MYSQL_PASSWORD}
+      AUTH_SECRET_KEY: ${AUTH_SECRET_KEY:?请设置 AUTH_SECRET_KEY}
+      AUTH_TOKEN_MINUTES: ${AUTH_TOKEN_MINUTES:-120}
+      AMAP_API_KEY: ${AMAP_API_KEY:?请设置 AMAP_API_KEY}
+      SILICONFLOW_API_KEY: ${SILICONFLOW_API_KEY:?请设置 SILICONFLOW_API_KEY}
+      MODEL_NAME: ${MODEL_NAME:-Qwen/Qwen2.5-7B-Instruct}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.siliconflow.cn/v1}
+      LLM_TIMEOUT: ${LLM_TIMEOUT:-300}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-8192}
+      LLM_TEMPERATURE: ${LLM_TEMPERATURE:-0.7}
+      LLM_RPM: ${LLM_RPM:-1000}
+      LLM_TPM: ${LLM_TPM:-50000}
+      UNSPLASH_ACCESS_KEY: ${UNSPLASH_ACCESS_KEY:-}
+      UNSPLASH_SECRET_KEY: ${UNSPLASH_SECRET_KEY:-}
+    depends_on:
+      mysql:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      retries: 10
+      start_period: 60s
+
+  frontend:
+    image: helloagents-trip-planner-frontend:local
+    build:
+      context: ./frontend
+      args:
+        DOCKER_LIBRARY: ${DOCKER_LIBRARY:-m.daocloud.io/docker.io/library}
+        NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+        VITE_AMAP_WEB_JS_KEY: ${VITE_AMAP_WEB_JS_KEY:?请设置 VITE_AMAP_WEB_JS_KEY}
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mysql_data:

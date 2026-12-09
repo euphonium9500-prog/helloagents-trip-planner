@@ -2,6 +2,9 @@
 
 from fastapi import APIRouter, HTTPException, Query
 from typing import Optional
+from typing import Literal
+from pydantic import BaseModel, Field
+from ...services.road_route_service import get_road_route, RoadRouteError
 from ...models.schemas import (
     POISearchRequest,
     POISearchResponse,
@@ -12,6 +15,26 @@ from ...models.schemas import (
 from ...services.amap_service import get_amap_service
 
 router = APIRouter(prefix="/map", tags=["地图服务"])
+
+
+class RouteCoordinate(BaseModel):
+    longitude: float = Field(ge=-180, le=180, allow_inf_nan=False)
+    latitude: float = Field(ge=-90, le=90, allow_inf_nan=False)
+
+
+class CoordinateRouteRequest(BaseModel):
+    origin: RouteCoordinate
+    destination: RouteCoordinate
+    city: str = Field(min_length=1, max_length=100)
+    mode: Literal["driving", "walking", "transit"] = "driving"
+
+
+@router.post("/route/coordinates", summary="查询真实道路路径、距离和交通耗时")
+def plan_coordinate_route(request: CoordinateRouteRequest):
+    try:
+        return get_road_route(request.origin, request.destination, request.city, request.mode)
+    except RoadRouteError as error:
+        raise HTTPException(status_code=502, detail=str(error)) from error
 
 
 @router.get(
