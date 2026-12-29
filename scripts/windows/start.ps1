@@ -1,8 +1,8 @@
 ﻿# HelloAgents智能旅行助手 - 一键启动脚本
-# 用法: 在项目根目录执行 .\start.ps1 (或双击 start.bat)
+# 用法: 在项目根目录执行 .\scripts\windows\start.ps1 (或双击本目录下的 start.bat)
 # 流程参考 README.md: 启动后端(FastAPI, 端口8000) + 前端(Vite, 端口5173)
-# 暂不配置API: .\start.ps1 -SkipApiCheck
-# 仅检查环境: .\start.ps1 -SkipApiCheck -CheckOnly
+# 暂不配置API: .\scripts\windows\start.ps1 -SkipApiCheck
+# 仅检查环境: .\scripts\windows\start.ps1 -SkipApiCheck -CheckOnly
 [CmdletBinding()]
 param(
     [switch]$SkipApiCheck,
@@ -10,7 +10,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$Root = $PSScriptRoot
+$Root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')).TrimEnd('\')
 $BackendDir = Join-Path $Root "backend"
 $FrontendDir = Join-Path $Root "frontend"
 # 优先使用项目目录内的便携版Node.js和Python虚拟环境。

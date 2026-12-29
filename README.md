@@ -59,9 +59,16 @@ helloagents-trip-planner/
 │   │   └── views/             # 页面视图（Home / Result）
 │   ├── package.json
 │   └── vite.config.ts
-├── start.bat / start.ps1       # Windows一键启动脚本
-├── glm-4.7-flash-free.py       # GLM模型连通性测试脚本
-└── Qwen2.5-7B-Instruct.py       # Qwen模型连通性测试脚本
+├── scripts/                    # 辅助脚本
+│   ├── windows/                # Windows启动与停止脚本
+│   │   ├── start.bat / start.ps1
+│   │   └── stop.bat / stop.ps1
+│   ├── glm-4.7-flash-free.py   # 模型连通性测试
+│   ├── kimi-k2.6.py
+│   └── Qwen2.5-7B-Instruct.py
+├── docs/                       # 补充说明文档
+│   └── 环境配置.txt
+└── compose.yaml                # Docker Compose部署入口
 ```
 
 ## 🚀 快速开始
@@ -74,7 +81,7 @@ helloagents-trip-planner/
 docker compose --env-file deploy/.env up -d --build --wait --wait-timeout 300
 ```
 
-访问 `http://localhost:8080`。后端自动执行数据库迁移，数据保存在独立 Docker 卷中。完整的配置、备份、跨电脑迁移与镜像导出步骤见 [Docker 部署说明](deploy/README.md)。
+访问 `http://localhost:5173`。后端对外提供 `http://127.0.0.1:8001`，前端通过同源代理访问 API。后端自动执行数据库迁移，数据保存在独立 Docker 卷中。完整的配置、备份、跨电脑迁移与镜像导出步骤见 [Docker 部署说明](deploy/README.md)。
 
 ### 前提条件
 
@@ -115,10 +122,10 @@ python -c "import secrets; print(secrets.token_urlsafe(48))"
 ### Windows 一键启动（推荐）
 
 ```powershell
-.\start.ps1     # 或直接双击 start.bat
+.\scripts\windows\start.ps1  # 或双击 scripts\windows\start.bat
 ```
 
-完成数据库初始化后运行脚本。脚本会检查环境、准备依赖，并同时启动后端（读取 `backend/.env` 中的 `PORT`，默认 8000）和前端（端口 5173）。后端端口被占用时会停止并提示，避免误连其他项目服务。修改后端端口时，需要同步修改 `frontend/.env` 中的 `VITE_API_BASE_URL`，例如 `PORT=8001` 对应 `VITE_API_BASE_URL=http://127.0.0.1:8001`。
+完成数据库初始化后运行 `scripts/windows/start.ps1`。脚本会检查环境、准备依赖，并同时启动后端（读取 `backend/.env` 中的 `PORT`，默认 8000）和前端（端口 5173）。后端端口被占用时会停止并提示，避免误连其他项目服务。修改后端端口时，需要同步修改 `frontend/.env` 中的 `VITE_API_BASE_URL`，例如 `PORT=8001` 对应 `VITE_API_BASE_URL=http://127.0.0.1:8001`。停止服务运行 `scripts/windows/stop.ps1`，也可以双击对应的 `.bat` 文件。
 
 当前本机开发环境使用独立容器 `helloagents-trip-planner-mysql`（MySQL 8.4，映射至 `127.0.0.1:3307`）和后端端口 8001。数据库保存在 Docker 卷 `helloagents-trip-planner-mysql-data`；数据库连接和认证密钥位于本地 `backend/.env`，容器初始化凭据位于 `backend/.env.mysql.local`，均不提交 Git。Docker 重启后若数据库未启动，可运行 `docker start helloagents-trip-planner-mysql`。
 

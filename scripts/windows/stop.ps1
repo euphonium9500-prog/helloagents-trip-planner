@@ -1,10 +1,10 @@
 # Stop this project's backend, frontend, and their child processes.
-# Usage: .\stop.ps1     Preview: .\stop.ps1 -WhatIf
+# Usage: .\scripts\windows\stop.ps1     Preview: .\scripts\windows\stop.ps1 -WhatIf
 [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Low')]
 param()
 
 $ErrorActionPreference = 'Stop'
-$ProjectRoot = [IO.Path]::GetFullPath($PSScriptRoot).TrimEnd('\')
+$ProjectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..')).TrimEnd('\')
 $BackendDir = Join-Path $ProjectRoot 'backend'
 $FrontendDir = Join-Path $ProjectRoot 'frontend'
 

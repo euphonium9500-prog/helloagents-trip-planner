@@ -1,45 +1,58 @@
 <template>
   <div class="result-container">
+    <div class="result-route-texture" aria-hidden="true">
+      <svg viewBox="0 0 1200 760" preserveAspectRatio="none">
+        <path d="M-80 170 C180 80 280 260 470 174 S760 56 1270 208" />
+        <path d="M-40 630 C240 470 370 690 590 532 S920 420 1260 570" />
+      </svg>
+    </div>
+    <div class="result-city-point result-city-point-one" aria-hidden="true"></div>
+    <div class="result-city-point result-city-point-two" aria-hidden="true"></div>
     <!-- 页面头部 -->
     <div class="page-header">
       <a-button class="back-button" size="large" @click="goBack">
         {{ tripId ? '← 返回历史行程' : '← 返回首页' }}
       </a-button>
-      <a-space v-if="tripPlan" size="middle" wrap>
+      <div v-if="tripPlan" class="result-actions" role="group" aria-label="行程操作">
         <a-button v-if="isPending" type="primary" :loading="saving" @click="retrySave">重试保存</a-button>
         <a-popconfirm v-if="isPending" title="确定放弃这份待保存行程？" ok-text="放弃" cancel-text="取消" @confirm="discardPending">
           <a-button :disabled="saving">放弃保存</a-button>
         </a-popconfirm>
-        <a-button v-if="!editMode && !isPending" @click="toggleEditMode" type="default" :disabled="deleting">
-          ✏️ 编辑行程
+        <a-button v-if="!editMode && !isPending" class="edit-action" @click="toggleEditMode" :disabled="deleting">
+          <template #icon><EditOutlined aria-hidden="true" /></template>
+          编辑行程
         </a-button>
         <a-button v-if="editMode" @click="saveChanges" type="primary" :loading="saving">
-          💾 保存修改
+          保存修改
         </a-button>
         <a-button v-if="editMode" @click="cancelEdit" type="default" :disabled="saving">
-          ❌ 取消编辑
+          取消编辑
         </a-button>
         <a-popconfirm v-if="tripId && !editMode" title="确定删除这份行程？" ok-text="删除" cancel-text="取消" @confirm="removeTrip">
-          <a-button danger :loading="deleting">删除行程</a-button>
+          <a-button danger :loading="deleting">
+            <template #icon><DeleteOutlined aria-hidden="true" /></template>
+            删除行程
+          </a-button>
         </a-popconfirm>
 
         <!-- 导出按钮 -->
-        <a-dropdown v-if="!editMode">
+        <a-dropdown v-if="!editMode" :trigger="['click']">
           <template #overlay>
             <a-menu>
               <a-menu-item key="image" @click="exportAsImage">
-                📷 导出为图片
+                导出为图片
               </a-menu-item>
               <a-menu-item key="pdf" @click="exportAsPDF">
-                📄 导出为PDF
+                导出为PDF
               </a-menu-item>
             </a-menu>
           </template>
           <a-button type="default">
-            📥 导出行程 <DownOutlined />
+            <template #icon><DownloadOutlined aria-hidden="true" /></template>
+            导出行程 <DownOutlined class="export-chevron" aria-hidden="true" />
           </a-button>
         </a-dropdown>
-      </a-space>
+      </div>
     </div>
 
     <a-alert v-if="isPending && tripPlan" type="warning" show-icon :message="saveError || '这份行程尚未保存，可以查看、导出或重试保存。'" />
@@ -49,21 +62,21 @@
         <a-affix :offset-top="80">
           <a-menu mode="inline" :selected-keys="[activeSection]" @click="scrollToSection">
             <a-menu-item key="overview">
-              <span>📋 行程概览</span>
+              <span>行程概览</span>
             </a-menu-item>
             <a-menu-item key="budget" v-if="tripPlan.budget">
-              <span>💰 预算明细</span>
+              <span>预算明细</span>
             </a-menu-item>
             <a-menu-item key="map">
-              <span>📍 景点地图</span>
+              <span>景点地图</span>
             </a-menu-item>
-            <a-sub-menu key="days" title="📅 每日行程">
+            <a-sub-menu key="days" title="每日行程">
               <a-menu-item v-for="(day, index) in tripPlan.days" :key="`day-${index}`">
                 第{{ day.day_index + 1 }}天
               </a-menu-item>
             </a-sub-menu>
             <a-menu-item key="weather" v-if="tripPlan.weather_info && tripPlan.weather_info.length > 0">
-              <span>🌤️ 天气信息</span>
+              <span>天气信息</span>
             </a-menu-item>
           </a-menu>
         </a-affix>
@@ -79,7 +92,7 @@
             <a-card id="overview" :title="`${tripPlan.city}旅行计划`" :bordered="false" class="overview-card">
               <div class="overview-content">
                 <div class="info-item">
-                  <span class="info-label">📅 日期:</span>
+                  <span class="info-label">日期:</span>
                   <span class="info-value">{{ tripPlan.start_date }} 至 {{ tripPlan.end_date }}</span>
                 </div>
                 <div class="info-item">
@@ -90,7 +103,7 @@
             </a-card>
 
             <!-- 预算明细 -->
-            <a-card id="budget" v-if="tripPlan.budget" title="💰 预算明细" :bordered="false" class="budget-card">
+            <a-card id="budget" v-if="tripPlan.budget" title="预算明细" :bordered="false" class="budget-card">
               <div class="budget-grid">
                 <div class="budget-item">
                   <div class="budget-label">景点门票</div>
@@ -118,7 +131,7 @@
 
           <!-- 右侧:地图 -->
           <div class="right-map">
-            <a-card id="map" title="📍 景点地图" :bordered="false" class="map-card">
+            <a-card id="map" title="景点地图" :bordered="false" class="map-card">
               <template #extra>
                 <a-space>
                   <span>真实路线</span>
@@ -140,7 +153,7 @@
         </div>
 
         <!-- 每日行程:可折叠 -->
-        <a-card title="📅 每日行程" :bordered="false" class="days-card">
+        <a-card title="每日行程" :bordered="false" class="days-card">
           <a-collapse v-model:activeKey="activeDays" accordion>
             <a-collapse-panel
               v-for="(day, index) in tripPlan.days"
@@ -157,21 +170,23 @@
               <!-- 行程基本信息 -->
               <div class="day-info">
                 <div class="info-row">
-                  <span class="label">📝 行程描述:</span>
+                  <span class="label">行程描述:</span>
                   <span class="value">{{ day.description }}</span>
                 </div>
                 <div class="info-row">
-                  <span class="label">🚗 交通方式:</span>
+                  <span class="label">交通方式:</span>
                   <span class="value">{{ day.transportation }}</span>
                 </div>
                 <div class="info-row">
-                  <span class="label">🏨 住宿:</span>
+                  <span class="label">住宿:</span>
                   <span class="value">{{ day.accommodation }}</span>
                 </div>
               </div>
 
               <!-- 景点安排 -->
-              <a-divider orientation="left">🎯 景点安排</a-divider>
+              <a-divider orientation="left">
+                <span class="itinerary-section-label"><EnvironmentOutlined aria-hidden="true" /> 景点安排</span>
+              </a-divider>
               <a-list
                 :data-source="day.attractions"
                 :grid="{ gutter: 16, column: 2 }"
@@ -247,7 +262,9 @@
               </a-list>
 
               <!-- 酒店推荐 -->
-              <a-divider v-if="day.hotel" orientation="left">🏨 住宿推荐</a-divider>
+              <a-divider v-if="day.hotel" orientation="left">
+                <span class="itinerary-section-label"><HomeOutlined aria-hidden="true" /> 住宿推荐</span>
+              </a-divider>
               <a-card v-if="day.hotel" size="small" class="hotel-card">
                 <template #title>
                   <span class="hotel-title">{{ day.hotel.name }}</span>
@@ -336,7 +353,7 @@
 import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { message } from 'ant-design-vue'
-import { DownOutlined } from '@ant-design/icons-vue'
+import { DeleteOutlined, DownloadOutlined, DownOutlined, EditOutlined, EnvironmentOutlined, HomeOutlined } from '@ant-design/icons-vue'
 import AMapLoader from '@amap/amap-jsapi-loader'
 import html2canvas from 'html2canvas'
 import jsPDF from 'jspdf'
@@ -1475,5 +1492,74 @@ const addAttractionMarkers = (AMap: any) => {
     gap: 16px;
   }
 }
+</style>
+
+<style scoped>
+.result-container { position: relative; isolation: isolate; overflow: hidden; background: linear-gradient(145deg, #f3f8fd 0%, #f8fbfd 48%, #f4fbfa 100%); padding: 32px 20px 64px; }
+.result-container::before, .result-container::after { content: ''; position: absolute; z-index: -1; border-radius: 50%; pointer-events: none; filter: blur(8px); }
+.result-container::before { width: 420px; height: 420px; top: -180px; right: -120px; background: rgba(11, 132, 243, .12); }
+.result-container::after { width: 360px; height: 360px; bottom: -170px; left: -130px; background: rgba(15, 159, 154, .10); }
+.result-container > :not(.result-route-texture):not(.result-city-point) { position: relative; z-index: 1; }
+.result-route-texture { position: absolute; inset: 0; z-index: 0; opacity: .26; pointer-events: none; }
+.result-route-texture svg { width: 100%; height: 100%; }
+.result-route-texture path { fill: none; stroke: rgba(11, 132, 243, .24); stroke-width: 1.4; stroke-dasharray: 4 11; }
+.result-city-point { position: absolute; z-index: 0; width: 10px; height: 10px; border: 2px solid rgba(255, 255, 255, .96); border-radius: 50%; background: var(--color-accent); box-shadow: 0 0 0 6px rgba(244, 123, 32, .12); pointer-events: none; }
+.result-city-point-one { top: 22%; right: 14%; }
+.result-city-point-two { top: 71%; left: 12%; background: var(--color-secondary); box-shadow: 0 0 0 6px rgba(15, 159, 154, .12); }
+.page-header { max-width: 1240px; margin-bottom: 24px; gap: 12px; }
+.result-actions { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; }
+.result-actions :deep(.ant-btn) {
+  min-height: 44px;
+  padding-inline: 14px;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+}
+.result-actions :deep(.ant-btn-default:not(.ant-btn-dangerous):not(:disabled)) {
+  border-color: #cfe0ef;
+  color: #35506d;
+}
+.result-actions :deep(.ant-btn-default:not(.ant-btn-dangerous):not(:disabled):hover) {
+  border-color: #8cc8f8;
+  background: #f4faff;
+  color: var(--color-primary-deep);
+}
+.result-actions :deep(.edit-action:not(:disabled)) { background: #edf6ff; }
+.result-actions :deep(.ant-btn-dangerous:not(:disabled)) {
+  border-color: #efc9c9;
+  background: #fff5f5;
+  color: #a62a32;
+}
+.result-actions :deep(.ant-btn-dangerous:not(:disabled):hover) {
+  border-color: #dd969a;
+  background: #ffebeb;
+  color: #8f1925;
+}
+.result-actions .export-chevron { margin-inline-start: 4px; font-size: 10px; }
+.itinerary-section-label { display: inline-flex; align-items: center; gap: 6px; vertical-align: middle; }
+.back-button { border-color: #cfe0ef; color: #35506d; border-radius: 12px; background: #fff; }
+.back-button:hover { border-color: #8cc8f8 !important; color: #0b84f3 !important; background: #f4faff !important; }
+.content-wrapper { max-width: 1240px; gap: 20px; }
+.side-nav :deep(.ant-menu) { border: 1px solid #e1ebf4; border-radius: 16px; box-shadow: 0 8px 24px rgba(16,35,63,.06); }
+.side-nav :deep(.ant-menu-item-selected) { background: #eaf5ff; color: #075ec4; }
+.side-nav :deep(.ant-menu-item:hover) { background: #f4faff; }
+:deep(.ant-card) { border: 1px solid rgba(255, 255, 255, .78); border-radius: 16px; background: rgba(255, 255, 255, .78); box-shadow: 0 10px 26px rgba(16,35,63,.07); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+:deep(.ant-card-head) { border-bottom: 1px solid rgba(220, 231, 242, .78); background: rgba(255, 255, 255, .58); color: #10233f !important; border-radius: 16px 16px 0 0; }
+:deep(.ant-card-head-title), :deep(.ant-card-head-title span) { color: #10233f !important; font-family: 'Space Grotesk', 'DM Sans', sans-serif; }
+.weather-card, .hotel-card { background: rgba(242, 251, 255, .72); }
+.weather-card :deep(.ant-card-head), .hotel-card :deep(.ant-card-head) { background: rgba(255, 255, 255, .48); }
+.budget-total { background: linear-gradient(110deg, #0b84f3, #0f9f9a); }
+.budget-value, :deep(.ant-statistic-content) { color: #0b84f3; }
+.attraction-badge { background: #0b84f3; }
+.price-tag { background: #f47b20; }
+.route-map { border-radius: 0 0 16px 16px; overflow: hidden; }
+.day-info { background: #f8fbfd; border-color: #e1ebf4; }
+.day-title { color: #10233f; }
+.day-date, .info-label { color: #61758b; }
+.day-info .value, .info-value { color: #304862; }
+:deep(.ant-collapse-item) { border-color: #e1ebf4; border-radius: 14px; }
+:deep(.ant-collapse-header) { background: #f8fbfd; }
+.back-top-button { background: linear-gradient(135deg, #0b84f3, #0f9f9a); }
 </style>
 

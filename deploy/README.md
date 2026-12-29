@@ -26,7 +26,7 @@ docker compose --env-file deploy/.env up -d --build --wait --wait-timeout 300
 docker compose --env-file deploy/.env ps
 ```
 
-访问 http://localhost:8080；其他电脑可使用 `http://部署电脑的IP:8080`（需允许防火墙放行网页端口）。修改 `WEB_PORT` 可以更换对外端口。前端使用同源 `/api`，无需把后端 IP 写进前端。MySQL 和后端不映射到宿主机端口。
+访问 http://localhost:5173；API 可通过 `http://127.0.0.1:8001` 访问。其他电脑可使用 `http://部署电脑的IP:5173`（需允许防火墙放行网页端口）。修改 `WEB_PORT` 可以更换前端对外端口。前端使用同源 `/api`，无需把后端地址写进前端。后端容器的 8000 端口映射到宿主机 8001，MySQL 仍只在 Docker 网络中使用。
 
 MySQL 就绪后，后端自动执行 `alembic upgrade head`，成功才启动 API；随后启动 Nginx。账号和行程保存在当前 Compose 项目的 `mysql_data` 卷中，与现有开发数据库卷分开，首次部署是空数据库。首次启动后检查注册、登录、保存历史、地图与旅行生成是否正常。
 

@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Security
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from ...config import settings
 from ...db import DbSession
@@ -61,6 +61,11 @@ def unauthorized(detail: str = "请重新登录") -> HTTPException:
     return HTTPException(401, detail, headers={"WWW-Authenticate": "Bearer"})
 
 
+def database_unavailable(error: OperationalError) -> HTTPException:
+    """Convert a database connection failure into an actionable API response."""
+    return HTTPException(503, "账号服务暂不可用，请稍后重试")
+
+
 def current_user(
     credentials: Annotated[HTTPAuthorizationCredentials | None, Security(bearer)],
     db: DbSession,
@@ -78,7 +83,10 @@ def current_user(
             raise ValueError
     except (jwt.InvalidTokenError, ValueError) as error:
         raise unauthorized() from error
-    user = db.get(User, user_id)
+    try:
+        user = db.get(User, user_id)
+    except OperationalError as error:
+        raise database_unavailable(error)
     if user is None:
         raise unauthorized()
     return user
@@ -99,13 +107,19 @@ def register(credentials: Credentials, db: DbSession):
         if error.orig.args[0] == 1062:  # MySQL duplicate key
             raise HTTPException(409, "用户名已注册") from error
         raise
+    except OperationalError as error:
+        db.rollback()
+        raise database_unavailable(error)
     return user
 
 
 @router.post("/login", response_model=LoginResult)
 def login(credentials: Credentials, db: DbSession):
     key, expires_in = auth_config()
-    user = db.scalar(select(User).where(User.username == credentials.username))
+    try:
+        user = db.scalar(select(User).where(User.username == credentials.username))
+    except OperationalError as error:
+        raise database_unavailable(error)
     if user is None:
         raise unauthorized("用户名或密码错误")
     if not compare_digest(user.password.encode("utf-8"), credentials.password.encode("utf-8")):
@@ -115,7 +129,11 @@ def login(credentials: Credentials, db: DbSession):
         except (VerificationError, ValueError) as error:
             raise unauthorized("用户名或密码错误") from error
         user.password = credentials.password
-        db.commit()
+        try:
+            db.commit()
+        except OperationalError as error:
+            db.rollback()
+            raise database_unavailable(error)
     now = datetime.now(timezone.utc)
     token = jwt.encode(
         {"sub": str(user.id), "iss": ISSUER, "iat": now, "exp": now + timedelta(seconds=expires_in)},

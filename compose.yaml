@@ -28,6 +28,8 @@ services:
         PYPI_INDEX_URL: ${PYPI_INDEX_URL:-https://mirrors.huaweicloud.com/repository/pypi/simple}
         PYPI_FALLBACK_INDEX_URL: ${PYPI_FALLBACK_INDEX_URL:-https://pypi.tuna.tsinghua.edu.cn/simple}
     restart: unless-stopped
+    ports:
+      - "8001:8000"
     environment:
       DB_HOST: mysql
       DB_PASSWORD: ${MYSQL_PASSWORD:?请设置 MYSQL_PASSWORD}
@@ -64,7 +66,7 @@ services:
         VITE_AMAP_WEB_JS_KEY: ${VITE_AMAP_WEB_JS_KEY:?请设置 VITE_AMAP_WEB_JS_KEY}
     restart: unless-stopped
     ports:
-      - "${WEB_PORT:-8080}:80"
+      - "${WEB_PORT:-5173}:80"
     depends_on:
       backend:
         condition: service_healthy

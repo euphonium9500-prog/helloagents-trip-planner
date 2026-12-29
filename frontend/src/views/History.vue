@@ -58,8 +58,17 @@ onBeforeUnmount(() => controller.abort())
 
 <style scoped>
 .history-page {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   max-width: 900px;
   margin: 32px auto;
   padding: 0 16px;
 }
+
+.history-page::before, .history-page::after { content: ''; position: fixed; z-index: -1; width: 340px; height: 340px; border-radius: 50%; pointer-events: none; filter: blur(14px); }
+.history-page::before { top: 12%; right: 4%; background: rgba(11, 132, 243, .10); }
+.history-page::after { bottom: 8%; left: 5%; background: rgba(15, 159, 154, .08); }
+.history-page :deep(.ant-card) { border: 1px solid rgba(255, 255, 255, .78); border-radius: 18px; background: rgba(255, 255, 255, .78); box-shadow: 0 18px 42px rgba(16, 35, 63, .08); -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+.history-page :deep(.ant-card-head) { background: rgba(255, 255, 255, .52); border-bottom-color: rgba(220, 231, 242, .78); }
 </style>
