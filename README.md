@@ -1,6 +1,6 @@
 # HelloAgents智能旅行助手 🌍✈️
 
-基于 HelloAgents 框架构建的智能旅行规划助手，集成高德地图 MCP 服务，提供个性化的旅行计划生成。
+基于 HelloAgents 框架构建的智能旅行规划助手，集成高德地图 MCP 服务，提供个性化的旅行计划生成、账号登录和行程管理。
 
 ## ✨ 功能特点
 
@@ -11,12 +11,16 @@
 - 🎨 **现代化前端**：Vue3 + TypeScript + Vite，响应式设计，流畅的用户体验
 - 📱 **完整功能**：包含住宿、交通、餐饮和景点游览时间推荐
 - ⏱️ **实时规划进度**：展示后端实际执行阶段、地图工具调用、已用时间和最近动态，支持失败提示与备用方案提醒
+- 👤 **账号与历史行程**：支持注册、登录、保存、编辑、删除和导出个人行程
+- 🛣️ **真实道路路线**：按天查询相邻景点之间的驾车、步行或公交路线，并展示距离与耗时
+- 🐳 **容器化部署**：提供 Docker Compose、数据库迁移、备份和跨电脑迁移说明
 
 ## 🏗️ 技术栈
 
 ### 后端
 - **框架**：HelloAgents（基于 SimpleAgent）
 - **API**：FastAPI
+- **数据层**：SQLAlchemy + Alembic + MySQL 8.4
 - **MCP工具**：amap-mcp-server（高德地图）
 - **LLM**：Qwen2.5-7B-Instruct（硅基流动 OpenAI 兼容接口）
 - **图片服务**：Unsplash API
@@ -27,6 +31,7 @@
 - **UI组件库**：Ant Design Vue
 - **地图服务**：高德地图 JavaScript API
 - **HTTP客户端**：Axios
+- **导出能力**：html2canvas + jsPDF
 
 ## 📁 项目结构
 
@@ -39,13 +44,16 @@ helloagents-trip-planner/
 │   │   ├── api/               # FastAPI路由
 │   │   │   ├── main.py
 │   │   │   └── routes/
-│   │   │       ├── trip.py    # 旅行计划生成
-│   │   │       ├── map.py     # 地图相关
-│   │   │       └── poi.py     # POI搜索
+│   │   │       ├── trip.py         # 旅行计划生成与 SSE 进度
+│   │   │       ├── map.py          # POI、天气与道路路线
+│   │   │       ├── poi.py          # POI详情与图片代理
+│   │   │       ├── auth.py         # 注册、登录与当前账号
+│   │   │       └── saved_trips.py  # 历史行程 CRUD
 │   │   ├── services/          # 服务层
-│   │   │   ├── amap_service.py        # 高德地图服务
-│   │   │   ├── llm_service.py         # LLM服务
-│   │   │   └── unsplash_service.py    # Unsplash图片服务
+│   │   │   ├── amap_service.py        # 高德地图 MCP 服务
+│   │   │   ├── road_route_service.py  # 高德道路路线 Web 服务
+│   │   │   ├── llm_service.py         # LLM 服务
+│   │   │   └── unsplash_service.py    # Unsplash 图片服务
 │   │   ├── models/            # 数据模型
 │   │   │   └── schemas.py
 │   │   └── config.py          # 配置管理
@@ -57,6 +65,8 @@ helloagents-trip-planner/
 │   │   ├── services/          # API服务
 │   │   ├── types/             # TypeScript类型
 │   │   └── views/             # 页面视图（Home / Result）
+│   ├── public/destinations/   # 内置目的地图片
+│   ├── tests/                 # 前端服务测试
 │   ├── package.json
 │   └── vite.config.ts
 ├── scripts/                    # 辅助脚本
@@ -86,7 +96,7 @@ docker compose --env-file deploy/.env up -d --build --wait --wait-timeout 300
 ### 前提条件
 
 - Python 3.10+
-- Node.js 16+
+- Node.js 18+
 - MySQL 8（本机或 WSL）
 - 高德地图 API 密钥（Web服务 API 和 Web端 JS API），[申请地址](https://lbs.amap.com/)
 - 硅基流动 API 密钥（SILICONFLOW_API_KEY）
@@ -94,7 +104,7 @@ docker compose --env-file deploy/.env up -d --build --wait --wait-timeout 300
 
 ### 初始化数据库
 
-账号密码直接以明文保存在 `users.password`，数据库读取者可以看到原密码。已有 Argon2 哈希在成功登录后自动替换为本次输入的原密码；不能直接从旧哈希恢复密码。接口响应不返回密码。
+当前账号密码写入 `users.password`，数据库读取者可以看到原密码。系统兼容已有 Argon2 哈希，并在使用旧哈希成功登录后迁移为当前存储格式。接口响应不返回密码。
 
 在已启动的 MySQL 8 中用管理员账号执行以下语句，把密码占位符替换成本地密码。
 
@@ -251,7 +261,7 @@ Agent 可以自动调用以下高德地图 MCP 工具：
 
 ## 📄 API文档
 
-启动后端服务后，访问 `http://localhost:8000/docs` 查看完整的 API 文档（Swagger UI）。
+手动启动后访问 `http://localhost:8000/docs`，Compose 部署后访问 `http://localhost:8001/docs` 查看完整的 API 文档（Swagger UI）。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -263,6 +273,11 @@ Agent 可以自动调用以下高德地图 MCP 工具：
 | `GET /api/trips/{id}` | 获取行程详情 |
 | `PUT /api/trips/{id}` | 提交 `plan` 替换行程 |
 | `DELETE /api/trips/{id}` | 删除行程，返回 204 |
+| `GET /api/map/poi` | 按城市和关键词搜索 POI |
+| `GET /api/map/weather` | 查询城市天气 |
+| `POST /api/map/route/coordinates` | 查询两组坐标之间的真实道路路线 |
+| `GET /api/poi/detail/{poi_id}` | 获取 POI 详情 |
+| `GET /api/poi/photo` | 获取景点图片代理 |
 
 当前账号与行程接口需要 `Authorization: Bearer <token>`。失效会话返回 401，重复用户名返回 409，非法请求数据返回 422，查询或变更不可见行程返回 404。数据库与行程接口时间戳使用 UTC。
 
